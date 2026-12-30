@@ -19,6 +19,7 @@ npm run dev
 ```
 
 Vite serves the app at `http://localhost:5173`. `VITE_API_BASE_URL` defaults to `http://localhost:8000/api` and can be changed in `frontend/.env.local`.
+The public landing page is served at `/`; select **Get Started** to open the workspace at `/app`. Existing feature routes remain directly accessible.
 
 ## Run the backend
 
@@ -90,7 +91,7 @@ The backend loads and validates original JSON, normalizes dates and financial un
 - `frontend/src/types/ai.ts`: AI chat request/response and evidence-reference contracts.
 - `frontend/src/types/`: TypeScript response types aligned with the FastAPI Pydantic models.
 - `frontend/src/utils/`: INR/date formatting and small presentation helpers; financial calculations remain backend-owned.
-- `frontend/src/App.tsx` and `main.tsx`: lazy-loaded React Router layout, page transitions, and application entry point.
+- `frontend/src/App.tsx` and `main.tsx`: public landing route (`/`), workspace entry (`/app`), lazy-loaded feature routes, page transitions, and application entry point.
 - `frontend/vite.config.ts`, `tailwind.config.js`, `postcss.config.js`, and `tsconfig*.json`: Vite, Tailwind CSS, PostCSS, and strict TypeScript configuration.
 - `backend/data/`: unchanged supplied filing JSON for backend processing.
 - `backend/app/api/routes/`: structured company, financial, timeline, anomaly, filing, simulator, and AI endpoints; `/api/chat` remains a compatibility alias for the AI chat route.

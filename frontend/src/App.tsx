@@ -26,6 +26,7 @@ const CompanyStory = lazy(() => import("./pages/Timeline"));
 const Filings = lazy(() => import("./pages/Filings"));
 const Financials = lazy(() => import("./pages/Financials"));
 const ForecastPerformance = lazy(() => import("./pages/ForecastPerformance"));
+const GetStarted = lazy(() => import("./pages/GetStarted"));
 const Overview = lazy(() => import("./pages/Overview"));
 const WhatIfSimulator = lazy(() => import("./pages/WhatIfSimulator"));
 
@@ -63,7 +64,7 @@ function AppFrame() {
               <AnimatePresence mode="wait">
                 <Suspense fallback={<Loading message="Opening this view…" />}>
                   <Routes location={location} key={location.pathname}>
-                    <Route path="/" element={<PageTransition><Overview /></PageTransition>} />
+                    <Route path="/app" element={<PageTransition><Overview /></PageTransition>} />
                     <Route path="/story" element={<PageTransition><CompanyStory /></PageTransition>} />
                     <Route path="/financials" element={<PageTransition><Financials /></PageTransition>} />
                     <Route path="/forecast-performance" element={<PageTransition><ForecastPerformance /></PageTransition>} />
@@ -73,7 +74,8 @@ function AppFrame() {
                     <Route path="/timeline" element={<Navigate to="/story" replace />} />
                     <Route path="/data-quality" element={<Navigate to="/filings" replace />} />
                     <Route path="/methodology" element={<Navigate to="/filings" replace />} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
+                    <Route path="/overview" element={<Navigate to="/app" replace />} />
+                    <Route path="*" element={<Navigate to="/app" replace />} />
                   </Routes>
                 </Suspense>
               </AnimatePresence>
@@ -88,17 +90,39 @@ function AppFrame() {
   );
 }
 
+function ApplicationProviders({ children }: PropsWithChildren) {
+  return (
+    <CompanyDataProvider>
+      <SimulationSessionProvider>
+        <AIChatProvider>{children}</AIChatProvider>
+      </SimulationSessionProvider>
+    </CompanyDataProvider>
+  );
+}
+
+function AppRoutes() {
+  const location = useLocation();
+
+  if (location.pathname === "/") {
+    return (
+      <Suspense fallback={<Loading message="Opening FileStory…" />}>
+        <GetStarted />
+      </Suspense>
+    );
+  }
+
+  return (
+    <ApplicationProviders>
+      <AppFrame />
+    </ApplicationProviders>
+  );
+}
+
 function App() {
   return (
     <BrowserRouter>
       <ThemeProvider>
-        <CompanyDataProvider>
-          <SimulationSessionProvider>
-            <AIChatProvider>
-              <AppFrame />
-            </AIChatProvider>
-          </SimulationSessionProvider>
-        </CompanyDataProvider>
+        <AppRoutes />
       </ThemeProvider>
     </BrowserRouter>
   );

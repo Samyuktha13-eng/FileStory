@@ -18,7 +18,7 @@ interface SidebarProps {
 }
 
 const links: { label: string; to: string; icon: LucideIcon; end?: boolean }[] = [
-  { label: "Overview", to: "/", icon: LayoutDashboard, end: true },
+  { label: "Overview", to: "/app", icon: LayoutDashboard, end: true },
   { label: "Company story", to: "/story", icon: Activity },
   { label: "Financials", to: "/financials", icon: ChartNoAxesCombined },
   { label: "Forecast Performance", to: "/forecast-performance", icon: TrendingUp },

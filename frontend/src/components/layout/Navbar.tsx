@@ -7,9 +7,10 @@ interface NavbarProps {
 }
 
 const titles: Record<string, string> = {
-  "/": "Overview",
+  "/app": "Overview",
   "/story": "Company story",
   "/financials": "Financials",
+  "/forecast-performance": "Forecast Performance",
   "/what-if": "What-If Simulator",
   "/filings": "Filings & data quality",
   "/ai-analyst": "AI Analyst",
