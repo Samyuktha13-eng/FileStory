@@ -1,17 +1,21 @@
 import json
 import re
-import sqlite3
-from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
-from app.core.config import get_settings
 from app.models.financial import FinancialAnalysisResponse, FinancialPeriod
 from app.models.forecast import (
     ForecastPerformanceResponse,
     ForecastRunSummary,
     ForecastYearComparison,
+)
+from app.services.forecast_database import (
+    ForecastDatabase,
+    create_forecast_database,
+    get_forecast_database_path,
+    get_forecast_database_url,
 )
 
 MODEL_NAME = "naive_last_observation_v1"
@@ -35,14 +39,6 @@ class ForecastUnavailableError(ValueError):
 
 class ForecastRunNotFoundError(ValueError):
     pass
-
-
-def get_forecast_database_path() -> Path:
-    configured_path = Path(get_settings().forecast_database_path).expanduser()
-    if configured_path.is_absolute():
-        return configured_path
-    backend_root = Path(__file__).resolve().parents[2]
-    return backend_root / configured_path
 
 
 def _financial_year_start(financial_year: str) -> int:
@@ -73,45 +69,43 @@ def _percentage_error(actual: float | None, predicted: float | None) -> float | 
     return _round(abs(actual - predicted) / abs(actual) * 100)
 
 
-def _connect(database_path: Path) -> sqlite3.Connection:
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(database_path, timeout=10)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
+def _create_schema(database: ForecastDatabase, connection: Any) -> None:
+    database.execute(
+        connection,
+        """
+        CREATE TABLE IF NOT EXISTS forecast_runs (
+            run_id TEXT PRIMARY KEY,
+            created_at TEXT NOT NULL,
+            model_name TEXT NOT NULL
+        )
+        """,
+    )
+    database.execute(
+        connection,
+        """
+        CREATE TABLE IF NOT EXISTS forecast_values (
+            run_id TEXT NOT NULL REFERENCES forecast_runs(run_id),
+            financial_year TEXT NOT NULL,
+            forecast_type TEXT NOT NULL,
+            predicted_revenue_inr_lakh DOUBLE PRECISION,
+            predicted_profit_inr_lakh DOUBLE PRECISION,
+            basis_filing_ids TEXT NOT NULL,
+            PRIMARY KEY (run_id, financial_year)
+        )
+        """,
+    )
 
 
-def _initialize_database(database_path: Path) -> None:
-    with closing(_connect(database_path)) as connection:
-        with connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS forecast_runs (
-                    run_id TEXT PRIMARY KEY,
-                    created_at TEXT NOT NULL,
-                    model_name TEXT NOT NULL
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS forecast_values (
-                    run_id TEXT NOT NULL REFERENCES forecast_runs(run_id),
-                    financial_year TEXT NOT NULL,
-                    forecast_type TEXT NOT NULL,
-                    predicted_revenue_inr_lakh REAL,
-                    predicted_profit_inr_lakh REAL,
-                    basis_filing_ids TEXT NOT NULL,
-                    PRIMARY KEY (run_id, financial_year)
-                )
-                """
-            )
+def _initialize_database(database: ForecastDatabase) -> None:
+    with database.connection() as connection:
+        _create_schema(database, connection)
 
 
-def _list_runs(database_path: Path) -> list[ForecastRunSummary]:
-    _initialize_database(database_path)
-    with closing(_connect(database_path)) as connection:
-        rows = connection.execute(
+def _list_runs(database: ForecastDatabase) -> list[ForecastRunSummary]:
+    with database.connection() as connection:
+        _create_schema(database, connection)
+        rows = database.execute(
+            connection,
             """
             SELECT runs.run_id, runs.created_at, runs.model_name,
                    COUNT(values_row.financial_year) AS record_count
@@ -119,7 +113,7 @@ def _list_runs(database_path: Path) -> list[ForecastRunSummary]:
             LEFT JOIN forecast_values AS values_row ON values_row.run_id = runs.run_id
             GROUP BY runs.run_id
             ORDER BY runs.created_at DESC, runs.run_id DESC
-            """
+            """,
         ).fetchall()
     return [
         ForecastRunSummary(
@@ -132,14 +126,15 @@ def _list_runs(database_path: Path) -> list[ForecastRunSummary]:
     ]
 
 
-def _load_run_values(database_path: Path, run_id: str) -> dict[str, sqlite3.Row]:
-    with closing(_connect(database_path)) as connection:
-        rows = connection.execute(
+def _load_run_values(database: ForecastDatabase, run_id: str) -> dict[str, Any]:
+    with database.connection() as connection:
+        rows = database.execute(
+            connection,
             """
             SELECT financial_year, forecast_type, predicted_revenue_inr_lakh,
                    predicted_profit_inr_lakh, basis_filing_ids
             FROM forecast_values
-            WHERE run_id = ?
+            WHERE run_id = %s
             """,
             (run_id,),
         ).fetchall()
@@ -174,43 +169,46 @@ def _build_walk_forward_records(
 
 
 def _store_run(
-    database_path: Path,
+    database: ForecastDatabase,
     run_id: str,
     created_at: str,
     records: list[dict[str, object]],
 ) -> None:
-    _initialize_database(database_path)
-    with closing(_connect(database_path)) as connection:
-        with connection:
-            connection.execute(
-                "INSERT INTO forecast_runs (run_id, created_at, model_name) VALUES (?, ?, ?)",
-                (run_id, created_at, MODEL_NAME),
-            )
-            connection.executemany(
-                """
-                INSERT INTO forecast_values (
-                    run_id, financial_year, forecast_type,
-                    predicted_revenue_inr_lakh, predicted_profit_inr_lakh,
-                    basis_filing_ids
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        run_id,
-                        record["financial_year"],
-                        record["forecast_type"],
-                        record["predicted_revenue_inr_lakh"],
-                        record["predicted_profit_inr_lakh"],
-                        json.dumps(record["basis_filing_ids"]),
-                    )
-                    for record in records
-                ],
-            )
+    with database.connection() as connection:
+        _create_schema(database, connection)
+        database.execute(
+            connection,
+            "INSERT INTO forecast_runs (run_id, created_at, model_name) VALUES (%s, %s, %s)",
+            (run_id, created_at, MODEL_NAME),
+        )
+        database.execute(
+            connection,
+            """
+            INSERT INTO forecast_values (
+                run_id, financial_year, forecast_type,
+                predicted_revenue_inr_lakh, predicted_profit_inr_lakh,
+                basis_filing_ids
+            ) VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (
+                    run_id,
+                    record["financial_year"],
+                    record["forecast_type"],
+                    record["predicted_revenue_inr_lakh"],
+                    record["predicted_profit_inr_lakh"],
+                    json.dumps(record["basis_filing_ids"]),
+                )
+                for record in records
+            ],
+            many=True,
+        )
 
 
 def generate_forecast_snapshot(
     financials: FinancialAnalysisResponse,
     database_path: Path | None = None,
+    database_url: str | None = None,
 ) -> ForecastPerformanceResponse:
     periods = financials.periods
     if not periods:
@@ -237,22 +235,24 @@ def generate_forecast_snapshot(
 
     run_id = str(uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
-    _store_run(
-        database_path or get_forecast_database_path(),
+    database = create_forecast_database(database_path, database_url)
+    _store_run(database, run_id, created_at, records)
+    return get_forecast_performance(
+        financials,
         run_id,
-        created_at,
-        records,
+        database_path,
+        database_url,
     )
-    return get_forecast_performance(financials, run_id, database_path)
 
 
 def get_forecast_performance(
     financials: FinancialAnalysisResponse,
     run_id: str | None = None,
     database_path: Path | None = None,
+    database_url: str | None = None,
 ) -> ForecastPerformanceResponse:
-    resolved_database_path = database_path or get_forecast_database_path()
-    runs = _list_runs(resolved_database_path)
+    database = create_forecast_database(database_path, database_url)
+    runs = _list_runs(database)
     selected_run_id = run_id or (runs[0].run_id if runs else None)
     selected_run = next(
         (run for run in runs if run.run_id == selected_run_id), None
@@ -261,7 +261,7 @@ def get_forecast_performance(
         raise ForecastRunNotFoundError("The requested forecast snapshot was not found.")
 
     records = (
-        _load_run_values(resolved_database_path, selected_run_id)
+        _load_run_values(database, selected_run_id)
         if selected_run_id is not None
         else {}
     )

@@ -2,11 +2,13 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from app.models.forecast import ForecastPerformanceResponse
 from app.services.company_pipeline import load_processed_company_data
+from app.services.forecast_database import ForecastStorageError
 from app.services.forecast_service import (
     ForecastRunNotFoundError,
     ForecastUnavailableError,
-    generate_forecast_snapshot,
     get_forecast_database_path,
+    get_forecast_database_url,
+    generate_forecast_snapshot,
     get_forecast_performance,
 )
 
@@ -19,13 +21,17 @@ async def get_performance(
 ) -> ForecastPerformanceResponse:
     financials = load_processed_company_data().financials
     try:
+        database_url = get_forecast_database_url()
         return get_forecast_performance(
             financials,
             run_id,
-            get_forecast_database_path(),
+            None if database_url else get_forecast_database_path(),
+            database_url,
         )
     except ForecastRunNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+    except ForecastStorageError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @router.post(
@@ -36,9 +42,13 @@ async def get_performance(
 async def create_forecast() -> ForecastPerformanceResponse:
     financials = load_processed_company_data().financials
     try:
+        database_url = get_forecast_database_url()
         return generate_forecast_snapshot(
             financials,
-            get_forecast_database_path(),
+            None if database_url else get_forecast_database_path(),
+            database_url,
         )
     except ForecastUnavailableError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except ForecastStorageError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error

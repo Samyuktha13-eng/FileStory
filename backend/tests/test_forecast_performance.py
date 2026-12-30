@@ -236,6 +236,10 @@ def test_forecast_api_generates_and_reads_saved_snapshots(
         "app.api.routes.forecast.get_forecast_database_path",
         lambda: database_path,
     )
+    monkeypatch.setattr(
+        "app.api.routes.forecast.get_forecast_database_url",
+        lambda: None,
+    )
     client = TestClient(app)
 
     generated = client.post("/api/forecast-performance/generate")
@@ -261,6 +265,10 @@ def test_unknown_forecast_run_returns_not_found(
         "app.api.routes.forecast.get_forecast_database_path",
         lambda: tmp_path / "api-forecasts.sqlite3",
     )
+    monkeypatch.setattr(
+        "app.api.routes.forecast.get_forecast_database_url",
+        lambda: None,
+    )
 
     response = TestClient(app).get(
         "/api/forecast-performance",
@@ -268,3 +276,19 @@ def test_unknown_forecast_run_returns_not_found(
     )
 
     assert response.status_code == 404
+
+
+def test_invalid_database_url_returns_safe_service_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "app.api.routes.forecast.get_forecast_database_url",
+        lambda: "not-a-postgresql-url",
+    )
+
+    response = TestClient(app).get("/api/forecast-performance")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "DATABASE_URL must be a valid PostgreSQL connection URL."
+    )
